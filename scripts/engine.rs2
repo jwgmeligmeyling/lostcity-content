@@ -705,6 +705,14 @@
 [command,loc_findnext]()(boolean)
 // info: Use the next result from loc_findallzone
 [command,.loc_findnext]()(boolean)
+// info: The player swings at the current loc, which leads to a roll on cycle $due
+[command,loc_gather_start](int $due)
+// info: The player rolls for a resource from the current loc
+[command,loc_gather_roll]
+// info: The player gathered a resource. $spent is whether that would have depleted the loc for $respawn cycles had they been alone. Return true if the loc has to be depleted now
+[command,loc_gather_deplete](boolean $spent, int $respawn)(boolean)
+// info: Return true if another player is gathering from the current loc
+[command,loc_gather_shared]()(boolean)
 // info: Get a param on the current loc
 [command,loc_param](param $param)(any)
 // info: Get the current loc's type
