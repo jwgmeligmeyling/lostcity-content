@@ -26,7 +26,7 @@ jobs:
     - name: Clone Engine
       uses: actions/checkout@v6
       with:
-        repository: LostCityRS/Engine-TS
+        repository: jwgmeligmeyling/lostcity-engine
         ref: '289'
         path: engine
 
