@@ -75,9 +75,11 @@ if ($pickaxe = null) {
 def_int $mining_rate = oc_param($pickaxe, mining_rate);
 if (%action_delay < map_clock) {
     %action_delay = calc(map_clock + $mining_rate);
+    loc_gather_start(%action_delay); // see mining_deplete_rock
     p_oploc(1);
     return;
 }
+loc_gather_start(%action_delay); // also when the delay started on another rock
 anim(oc_param($pickaxe, mining_animation), 0);
 mes("You swing your pick at the rock.");
 if (%action_delay = map_clock) {
@@ -117,13 +119,30 @@ sound_synth(mine_quick, 1, 0);
 // if roll is due
 if (%action_delay < map_clock) {
     %action_delay = calc(map_clock + $mining_rate);
+    loc_gather_start(%action_delay);
 } else if (%action_delay = map_clock) {
     anim(oc_param($pickaxe, mining_animation), 0);
     jump($get_ore);
 }
 p_oploc(3);
 
+// players mining the same rock don't take the ore from each other. Everyone gets the ore the rock
+// would have given them alone, and it stays until everyone who was mining it has had theirs.
+// Called when the player won their ore from $rock. Returns true if the rock is empty now.
+[proc,mining_deplete_rock](dbrow $data, loc $rock)(boolean)
+if (loc_type ! $rock & loc_type = lc_param($rock, next_loc_stage_mining)) {
+    return (true); // someone else emptied it since the player won their ore
+}
+def_int $respawn = ~scale_by_playercount(db_getfield($data, mining_table:rock_respawnrate, 0));
+if (loc_gather_deplete(true, $respawn) = false) {
+    return (false);
+}
+// Temp note: dur does not need updated
+loc_change(loc_param(next_loc_stage_mining), $respawn);
+return (true);
+
 [label,get_ore_normal]
+loc_gather_roll;
 db_find(mining_table:rock, loc_type);
 def_dbrow $data = db_findnext;
 if ($data = null) {
@@ -153,31 +172,36 @@ if (random($chance) = ^true) {
         }
     }
 } else if (stat_random(mining, db_getfield($data, mining_table:rock_successchance, 0)) = true) {
+    def_loc $rock = loc_type;
     // They added a 1t p_delay in this update: https://oldschool.runescape.wiki/w/Update:Special_Attacks
     p_delay(0);
     // deplete
-    def_int $respawn = ~scale_by_playercount(db_getfield($data, mining_table:rock_respawnrate, 0));
-    // Temp note: dur does not need updated
-    loc_change(loc_param(next_loc_stage_mining), $respawn);
+    def_boolean $empty = ~mining_deplete_rock($data, $rock);
     sound_synth(mine, 1, 0); // Sudden says its mine
-    anim(null, 0);
     // The 'perfect' gold rocks in Family Crest are the same ID as regular gold rocks, so check to 
     // give out the right ore if we're in that location. Only gold rocks are in this room.
     def_namedobj $output = db_getfield($data, mining_table:rock_output, 0);
     if(inzone(^crest_perfect_mine_lower_bound, ^crest_perfect_mine_upper_bound, coord) = true) {
         $output = perfect_gold_ore;
     }
-    if (~magnus_intercept_ore(db_getfield($data, mining_table:ore_name, 0), db_getfield($data, mining_table:rock_exp, 0)) = true) { return; } // Intercept for Miscellania, you don't get the ore.
-    inv_add(inv, $output, 1);
-    stat_advance(mining, db_getfield($data, mining_table:rock_exp, 0));
-    mes("You manage to mine some <db_getfield($data, mining_table:ore_name, 0)>.");
-    return;
+    if (~magnus_intercept_ore(db_getfield($data, mining_table:ore_name, 0), db_getfield($data, mining_table:rock_exp, 0)) = false) { // Intercept for Miscellania, you don't get the ore.
+        inv_add(inv, $output, 1);
+        stat_advance(mining, db_getfield($data, mining_table:rock_exp, 0));
+        mes("You manage to mine some <db_getfield($data, mining_table:ore_name, 0)>.");
+    } else if (%misc_approval >= ^MISC_APPROVAL_100_PERCENT) {
+        $empty = true; // he has enough, see mining_firstswing
+    }
+    if ($empty = true | inv_freespace(inv) < 1) {
+        anim(null, 0);
+        return;
+    }
 }
 p_oploc(3);
 
 
 // used for iron, granite, sandstone
 [label,get_ore_fast]
+loc_gather_roll;
 db_find(mining_table:rock, loc_type);
 def_dbrow $data = db_findnext;
 if ($data = null) {
@@ -200,15 +224,15 @@ if (random($chance) = ^true) {
     }
 } else if (stat_random(mining, db_getfield($data, mining_table:rock_successchance, 0)) = true) {
     // deplete
-    def_int $respawn = ~scale_by_playercount(db_getfield($data, mining_table:rock_respawnrate, 0));
-    // Temp note: dur does not need updated
-    loc_change(loc_param(next_loc_stage_mining), $respawn);
+    def_boolean $empty = ~mining_deplete_rock($data, loc_type);
     sound_synth(mine, 1, 0); // Sudden says its mine
-    anim(null, 0);
     inv_add(inv, db_getfield($data, mining_table:rock_output, 0), 1);
     stat_advance(mining, db_getfield($data, mining_table:rock_exp, 0));
     mes("You manage to mine some <db_getfield($data, mining_table:ore_name, 0)>.");
-    return;
+    if ($empty = true | inv_freespace(inv) < 1) {
+        anim(null, 0);
+        return;
+    }
 }
 p_oploc(3);
 
@@ -227,6 +251,7 @@ p_oploc(3);
 
 
 [label,get_ore_gem_rock]
+loc_gather_roll;
 db_find(mining_table:rock, loc_type);
 def_dbrow $data = db_findnext;
 if ($data = null) {
@@ -245,12 +270,9 @@ if (stat_random(mining, $low, $high) = true) {
     // They added a 1t p_delay in this update: https://oldschool.runescape.wiki/w/Update:Special_Attacks
     // p_delay(0);
     // deplete
-    def_int $respawn = ~scale_by_playercount(db_getfield($data, mining_table:rock_respawnrate, 0));
-    // Temp note: dur does not need updated
-    loc_change(loc_param(next_loc_stage_mining), $respawn);
-    // stop mining, give ore and xp.
+    def_boolean $empty = ~mining_deplete_rock($data, loc_type);
+    // give ore and xp.
     sound_synth(found_gem, 1, 0);
-    anim(null, 0);
     def_namedobj $gem;
     def_int $count;
     $gem, $count = ~roll_on_drop_table(gem_rock_table);
@@ -260,7 +282,10 @@ if (stat_random(mining, $low, $high) = true) {
     db_find(gem_cutting_table:uncut_gem, $gem);
     $data = db_findnext;
     mes("You just mined <~add_article(oc_name(db_getfield($data, gem_cutting_table:cut_gem, 0)))>!");
-    return;
+    if ($empty = true | inv_freespace(inv) < 1) {
+        anim(null, 0);
+        return;
+    }
 }
 p_oploc(3);
 
